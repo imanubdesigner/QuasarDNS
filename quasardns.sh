@@ -13,7 +13,7 @@
 #
 
 readonly SCRIPT_NAME="quasardns"
-readonly SCRIPT_VERSION="v3.1.1"
+readonly SCRIPT_VERSION="v3.1.3"
 readonly SCRIPT_TITLE="QuasarDNS"
 readonly SCRIPT_REPO="https://raw.githubusercontent.com/imanubdesigner/QuasarDNS/master"
 readonly SCRIPT_URL="$SCRIPT_REPO/quasardns.sh"
@@ -145,7 +145,7 @@ SAMPLES=5
 MIN_GAIN_MS=5
 MIN_GAIN_PCT=15
 AUTO=disabled
-SCHEDULE=0 4 */3 * *
+SCHEDULE=0 7 * * *
 AMTMUPDATE=enabled
 EOF
 }
@@ -203,10 +203,31 @@ Q_MS=""
 DRILL_BIN="${QUASARDNS_DRILL:-/opt/bin/drill}"        # QUASARDNS_DRILL: testing only
 TIMEOUT_BIN="${QUASARDNS_TIMEOUT:-/opt/bin/timeout}" # QUASARDNS_TIMEOUT: testing only
 QUERY_TIMEOUT=3
+ENTWARE_LIBS="/opt/lib:/opt/usr/lib"
+
+# entware_run <cmd...>: run an Entware binary with Entware's libraries.
+# Those binaries link against glibc, while under cron and services
+# LD_LIBRARY_PATH holds the firmware's libc: measured on a real RT-AC86U,
+# crond sets /lib:/usr/lib:/lib/aarch64 and both tools then die with
+# "version `GLIBC_2.25' not found" / "relocation error" before they even
+# reach the network. Every lookup counts as failed, so the run ends with
+# "No valid DNS found" and nothing explains why.
+entware_run() { LD_LIBRARY_PATH="$ENTWARE_LIBS" "$@"; }
+
+# drill_usable: does drill actually answer a query, in this environment?
+# Being executable is not enough (see entware_run), and nslookup has to
+# remain the fallback for when it does not.
+drill_usable() {
+	_o=$(entware_run "$TIMEOUT_BIN" "$QUERY_TIMEOUT" "$DRILL_BIN" doubleclick.net @127.0.0.1 2>/dev/null)
+	case "$_o" in
+		*"rcode: NOERROR"*"ANSWER SECTION"*"Query time:"*) return 0 ;;
+		*) return 1 ;;
+	esac
+}
 
 # pick_dns_tool: decide how to query. Sets DNS_TOOL.
 pick_dns_tool() {
-	if [ -x "$DRILL_BIN" ] && [ -x "$TIMEOUT_BIN" ]; then
+	if [ -x "$DRILL_BIN" ] && [ -x "$TIMEOUT_BIN" ] && drill_usable; then
 		DNS_TOOL=drill
 		return 0
 	fi
@@ -216,12 +237,12 @@ pick_dns_tool() {
 	return 1
 }
 
-# What the next measurement will actually use, spelled out. Same test as
-# pick_dns_tool, but silent and side-effect free: the menu has to show this
-# without announcing it twice or touching DNS_TOOL, which is only set once a
-# run starts. Without it the user cannot tell a 1 ms reading from a 10 ms one.
+# What the next measurement will actually use, spelled out. Silent and
+# offline (no query: the menu must not look like it is measuring), and it
+# checks that the Entware binaries load, which is what cron breaks.
 measure_label() {
-	if [ -x "$DRILL_BIN" ] && [ -x "$TIMEOUT_BIN" ]; then
+	if [ -x "$DRILL_BIN" ] && [ -x "$TIMEOUT_BIN" ] \
+		&& entware_run "$DRILL_BIN" -h >/dev/null 2>&1; then
 		printf 'drill, 1 ms resolution'
 	else
 		printf 'nslookup, 10 ms clock (coarse)'
@@ -233,7 +254,7 @@ measure_label() {
 # failure (NXDOMAIN, SERVFAIL) counts as a failure, never as a fast success.
 dns_query() {
 	if [ "$DNS_TOOL" = "drill" ]; then
-		_out=$("$TIMEOUT_BIN" "$QUERY_TIMEOUT" "$DRILL_BIN" "$1" "@$2" 2>/dev/null)
+		_out=$(entware_run "$TIMEOUT_BIN" "$QUERY_TIMEOUT" "$DRILL_BIN" "$1" "@$2" 2>/dev/null)
 		case "$_out" in
 			*"rcode: NOERROR"*"ANSWER SECTION"*) ;;
 			*) Q_MS=""; return 1 ;;
@@ -409,9 +430,11 @@ run_benchmark() {
 	RESULTS="$TMP_DIR/results"; POOL="$TMP_DIR/pool"; : > "$RESULTS"
 	printf '%s\n' "$SERVERS" | while IFS='|' read -r _n _c _i1 _i2; do
 		[ -z "$_n" ] && continue
-		# Both IPs are tested: a network may block just one of them (some ISPs
-		# do block 1.1.1.1). The score is the better of the two and that IP is
-		# written first, so it becomes the primary server dnsmasq is given.
+		# Both IPs are tested: only one address of a pair can be unreachable,
+		# or stop answering for a while (1.1.1.1 did exactly that on the test
+		# router for hours, while 1.0.0.1 kept working). The score is the better
+		# of the two and that IP is written first, so it becomes the primary
+		# server dnsmasq is given.
 		bench_ip "$_i1"
 		_best=$BENCH_MS; _win=$_i1; _wok=$BENCH_OK; _wtot=$BENCH_TOT; _alt=$_i2
 		if [ -n "$_i2" ]; then
@@ -534,7 +557,7 @@ apply_dns() { # dns1 dns2
 diversion_probe() {
 	[ -d /opt/share/diversion ] || { echo 0; return 0; }
 	if [ "$DNS_TOOL" = "drill" ]; then
-		"$TIMEOUT_BIN" "$QUERY_TIMEOUT" "$DRILL_BIN" doubleclick.net @127.0.0.1 2>/dev/null \
+		entware_run "$TIMEOUT_BIN" "$QUERY_TIMEOUT" "$DRILL_BIN" doubleclick.net @127.0.0.1 2>/dev/null \
 			| grep -c "0\.0\.0\.0"
 	else
 		nslookup doubleclick.net 127.0.0.1 2>&1 | grep -c "0\.0\.0\.0"
@@ -551,6 +574,11 @@ cmd_run() {
 	MODE="$1"; FORCE="$2"; QUIET=0
 	[ "$MODE" = "auto" ] && QUIET=1
 	pick_dns_tool || return 1
+	# A scheduled run has nobody watching its output, and a silent fallback to
+	# the 10 ms clock would make MIN_GAIN_MS meaningless without saying so.
+	if [ "$QUIET" = "1" ] && [ "$DNS_TOOL" != "drill" ]; then
+		log_msg "auto: drill is not usable here (Entware not mounted?), measuring with nslookup (10 ms clock, coarse)"
+	fi
 	lock_acquire || { err "Another $SCRIPT_TITLE run is already in progress"; return 1; }
 	mkdir -p "$TMP_DIR"; rotate_log
 
@@ -676,7 +704,7 @@ cmd_status() {
 	get_current_dns
 	echo "$SCRIPT_TITLE $SCRIPT_VERSION"
 	echo "Current DNS : $CUR_LABEL"
-	echo "Auto mode   : $(cfg_get AUTO disabled) (schedule: $(cfg_get SCHEDULE '0 4 */3 * *'))"
+	echo "Auto mode   : $(cfg_get AUTO disabled) (schedule: $(cfg_get SCHEDULE '0 7 * * *'))"
 	echo "Profile     : $(cfg_get PROFILE auto)   Secondary: $(cfg_get DNS2_MODE auto)   Samples: $(cfg_get SAMPLES 5)"
 	echo "Thresholds  : >= $(cfg_get MIN_GAIN_MS 5) ms and >= $(cfg_get MIN_GAIN_PCT 15) %"
 	echo "Measuring   : $(measure_label)"
@@ -691,8 +719,8 @@ cmd_status() {
 ###############################################################################
 
 cron_add() {
-	_s=$(cfg_get SCHEDULE "0 4 */3 * *")
-	valid_cron "$_s" || _s="0 4 */3 * *"
+	_s=$(cfg_get SCHEDULE "0 7 * * *")
+	valid_cron "$_s" || _s="0 7 * * *"
 	cru d "$CRON_ID" 2>/dev/null
 	cru a "$CRON_ID" "$_s $SCRIPT_PATH --auto >/dev/null 2>&1"
 }
@@ -721,7 +749,7 @@ cmd_enable() {
 	# never run and nobody is told. Print progress too, because cru can take a
 	# few seconds on a busy crontab and the silence reads as a hang.
 	if cru l 2>/dev/null | grep -q "$CRON_ID"; then
-		ok "Automatic mode enabled ($(cfg_get SCHEDULE '0 4 */3 * *'))"
+		ok "Automatic mode enabled ($(cfg_get SCHEDULE '0 7 * * *'))"
 	else
 		err "Auto mode is marked enabled but the cron job was NOT created."
 		err "Check it with:  cru l | grep $CRON_ID"
@@ -920,7 +948,7 @@ menu_settings() {
 		echo "  3) Samples per host      : $(cfg_get SAMPLES 5)   (1-5)"
 		echo "  4) Min. gain in ms (auto): $(cfg_get MIN_GAIN_MS 5)"
 		echo "  5) Min. gain in %  (auto): $(cfg_get MIN_GAIN_PCT 15)"
-		echo "  6) Schedule (cron)       : $(cfg_get SCHEDULE '0 4 */3 * *')"
+		echo "  6) Schedule (cron)       : $(cfg_get SCHEDULE '0 7 * * *')"
 		echo "  7) amtm automatic update : $(cfg_get AMTMUPDATE enabled)"
 		echo "  e) Back"
 		printf '\n  Choose: '; read -r _c

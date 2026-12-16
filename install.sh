@@ -102,7 +102,7 @@ fi
 if grep -qs '^AUTO=enabled' "$JFFS_DIR/addons/quasardns.d/config"; then
 	echo ""
 	echo "Automatic mode is already enabled: leaving it as it is."
-elif _a=$(ask "Enable automatic checks (every 3 days at 04:00, applies only when clearly faster)?"); then
+elif _a=$(ask "Enable automatic checks (daily at 07:00, applies only when clearly faster)?"); then
 	echo ""
 	case "$_a" in
 		y) echo "Enabling automatic checks..."; sh "$DEST" --enable ;;
