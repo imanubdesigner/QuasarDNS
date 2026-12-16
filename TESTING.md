@@ -1,6 +1,6 @@
 # Testing QuasarDNS on a real router
 
-v3.1.1 was checked with `sh -n`, with unit tests of the timer (uptime fractions, bad reads) and of the query-result filter, and with full dry-runs on a real RT-AC86U running Merlin 386.14_2 / BusyBox 1.25.1. The installer, the automatic mode and the uninstaller were each exercised on that router over repeated install → uninstall → reinstall cycles. The items below can only be verified on hardware. Run them over SSH, in order. Tick each one.
+v3.1.3 was checked with `sh -n`, with unit tests of the timer (uptime fractions, bad reads) and of the query-result filter, and with full dry-runs on a real RT-AC86U running Merlin 386.14_2 / BusyBox 1.25.1. The installer, the automatic mode and the uninstaller were each exercised on that router over repeated install → uninstall → reinstall cycles. The items below can only be verified on hardware. Run them over SSH, in order. Tick each one.
 
 ## 1. Install
 - [ ] `sh install.sh` finishes without errors; `/jffs/scripts/quasardns` and `/jffs/addons/quasardns.d/config` exist
@@ -11,7 +11,7 @@ v3.1.1 was checked with `sh -n`, with unit tests of the timer (uptime fractions,
 ## 1b. The installer only asks when it can be answered
 The installer decides by testing whether stdin is a terminal, so these two runs must behave differently. This is worth checking on purpose: a silent wrong default is worse than no prompt.
 - [ ] `ssh -t admin@192.168.1.1 'cd /tmp/QuasarDNS && sh install.sh'` → the question `Enable automatic checks …? [y/N]` is **printed and waits**
-- [ ] Answering `y` prints `Enabling automatic checks...` followed by `[OK] Automatic mode enabled (0 4 */3 * *)`; answering `n` prints `Automatic mode is off` and the command to turn it on later
+- [ ] Answering `y` prints `Enabling automatic checks...` followed by `[OK] Automatic mode enabled (0 7 * * *)`; answering `n` prints `Automatic mode is off` and the command to turn it on later
 - [ ] `ssh admin@192.168.1.1 'cd /tmp/QuasarDNS && sh install.sh'` (no `-t`) → it prints `Automatic mode is OFF (no terminal attached, so nothing was asked)` and **asks nothing**, rather than pretending to ask and taking a default
 - [ ] After answering, the summary block `=== installed ===` ends with the `remove` line and **no stray `EOF`**
 

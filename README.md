@@ -8,7 +8,7 @@
 
 Inspired by [dnsspeedtest.online](https://dnsspeedtest.online) but built for routers. Runs directly on your **Asuswrt-Merlin** router, works with **amtm**, and plays nicely with Diversion & Skynet.
 
-![QuasarDNS](https://img.shields.io/badge/QuasarDNS-v3.1.1-7c3aed?style=for-the-badge&logo=starship&logoColor=white) ![Merlin](https://img.shields.io/badge/Merlin-386.x%20%7C%203006.x-0ea5e9?style=for-the-badge&logo=asus&logoColor=white) ![BusyBox](https://img.shields.io/badge/BusyBox-ash-ff6b35?style=for-the-badge&logo=gnubash&logoColor=white) ![License](https://img.shields.io/badge/License-MIT-22c55e?style=for-the-badge&logo=opensourceinitiative&logoColor=white)
+![QuasarDNS](https://img.shields.io/badge/QuasarDNS-v3.1.3-7c3aed?style=for-the-badge&logo=starship&logoColor=white) ![Merlin](https://img.shields.io/badge/Merlin-386.x%20%7C%203006.x-0ea5e9?style=for-the-badge&logo=asus&logoColor=white) ![BusyBox](https://img.shields.io/badge/BusyBox-ash-ff6b35?style=for-the-badge&logo=gnubash&logoColor=white) ![License](https://img.shields.io/badge/License-MIT-22c55e?style=for-the-badge&logo=opensourceinitiative&logoColor=white)
 
 ### Why Quasar?
 
@@ -19,7 +19,7 @@ A quasar is the brightest, most energetic object in the universe — like the fa
 - **Real benchmark** — 7 public resolvers × 3 popular domains × 5 rounds, measured from the **resolver's own reported query time** (Entware `drill`, 1 ms resolution), so the score reflects DNS latency and nothing else; **both IPs of each resolver are tested and the better score is kept** (some networks block `1.1.1.1`); the score is the **mean after dropping the slowest 20 %**, failed queries get a `5000 ms` penalty
 - **Never changes the kind of DNS you use** — resolvers are grouped as `plain`, `security` (malware/phishing blocking) or `ads`; in `auto` mode only resolvers of the same group as your current DNS are considered, so your filtering is never silently added or removed (see [Resolver profiles](#resolver-profiles))
 - **Safe by design** — refuses to run when it would have no effect or conflict: DNS-over-TLS, Unbound, AdGuardHome, dnscrypt-proxy (override with `--force`); verifies the new servers answer *before* applying; verifies the router still resolves *after* applying and **rolls back automatically** if not
-- **Auto mode** — cron job (default: every 3 days at 04:00) that applies changes only when the gain is `>= 5 ms` **and** `>= 15 %` (no flapping); never takes over DNS that is provided by your ISP
+- **Auto mode** — cron job (default: daily at 07:00) that applies changes only when the gain is `>= 5 ms` **and** `>= 15 %` (no flapping); never takes over DNS that is provided by your ISP
 - **One-step rollback** — `quasardns --rollback` restores the previous settings; changes take effect immediately, without restarting the WAN
 - **Interactive menu** and full CLI
 - **amtm ready** — supports `amtmupdate`, so `amtm` can update it together with your other add-ons
@@ -165,7 +165,7 @@ Stored in `/jffs/addons/quasardns.d/config` (edit from the menu → *Settings*):
 | `SAMPLES` | `5` | Rounds per domain (1–5) |
 | `MIN_GAIN_MS` / `MIN_GAIN_PCT` | `5` / `15` | Thresholds for `--auto`. With `drill` these are meaningful at the default values; on the `nslookup` fallback they sit below the 10 ms clock step |
 | `AUTO` | `disabled` | Whether the cron job is scheduled |
-| `SCHEDULE` | `0 4 */3 * *` | Cron expression for `--auto` |
+| `SCHEDULE` | `0 7 * * *` | Cron expression for `--auto` |
 | `AMTMUPDATE` | `enabled` | Let amtm update this add-on |
 
 ### Resolver profiles
